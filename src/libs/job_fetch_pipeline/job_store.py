@@ -9,6 +9,7 @@ from loguru import logger
 from sqlalchemy import Column, DateTime, Integer, String, Text, create_engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
+from config import settings
 from src.job import Job
 
 Base = declarative_base()
@@ -186,6 +187,42 @@ class JobStore:
                 session.delete(record)
                 session.commit()
                 logger.debug(f"Deleted job record: {url}")
+
+    # ------------------------------------------------------------------
+    # Frontend serialisation helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _job_id(link: str) -> str:
+        """Return the frontend ``id`` for a job: MD5 prefix of its link."""
+        return hashlib.md5(link.encode()).hexdigest()[: settings.HASH_PREFIX_LENGTH]
+
+    def to_dict(self, job: "Job") -> dict:  # type: ignore[name-defined]
+        """Serialise *job* to a JSON-compatible dict matching the TS ``Job`` interface."""
+        return {
+            "id": self._job_id(job.link),
+            "role": job.role,
+            "company": job.company,
+            "location": job.location,
+            "link": job.link,
+            "apply_method": job.apply_method,
+            "description": job.description,
+            "summarize_job_description": job.summarize_job_description,
+            "recruiter_link": job.recruiter_link,
+            "resume_path": job.resume_path,
+            "cover_letter_path": job.cover_letter_path,
+        }
+
+    def find_by_job_id(self, job_id: str) -> "Job | None":  # type: ignore[name-defined]
+        """Find a job whose MD5-hash-prefix equals *job_id*.
+
+        Returns ``None`` if no match is found.
+        """
+        with self._session() as session:
+            for record in session.query(JobRecord).all():
+                if self._job_id(record.link) == job_id:
+                    return record.to_job()
+        return None
 
     # ------------------------------------------------------------------
     # Internals

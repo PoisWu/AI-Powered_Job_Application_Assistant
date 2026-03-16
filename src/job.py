@@ -29,6 +29,13 @@ class Job(BaseModel):
     source_type: str = ""  # "html", "pdf", "text", "screenshot"
     parsed_at: datetime | None = None
 
+    # --- application tracking ---
+    applied: bool = False
+
+    # --- document generation snapshots (for stale detection) ---
+    resume_snapshot: str = ""  # "company|role" at time of resume generation
+    cover_letter_snapshot: str = ""  # "company|role" at time of cover letter generation
+
     def formatted_job_information(self) -> str:
         """
         Formats the job information as a markdown string.

@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from src.api.dependencies import (
@@ -42,6 +43,19 @@ class ManualJobBody(BaseModel):
 
 class TaskCreated(BaseModel):
     task_id: str
+
+
+class AppliedBody(BaseModel):
+    applied: bool
+
+
+# MIME types for each source_type
+_MIME_MAP: dict[str, str] = {
+    "html": "text/html",
+    "pdf": "application/pdf",
+    "text": "text/plain",
+    "screenshot": "image/png",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -134,3 +148,36 @@ def delete_job(job_id: str) -> None:
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
     store.delete_by_url(job.link)
+
+
+@router.patch("/{job_id}/applied", status_code=200)
+def set_applied(job_id: str, body: AppliedBody) -> dict:
+    """Toggle the applied status for the job identified by *job_id*."""
+    store = get_job_store()
+    job = store.find_by_job_id(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
+    store.set_applied(job_id, body.applied)
+    job.applied = body.applied
+    return store.to_dict(job)
+
+
+@router.get("/{job_id}/raw-content")
+def get_raw_content(job_id: str) -> FileResponse:
+    """Serve the original job description file (PDF, HTML, text, image).
+
+    This is used for jobs added via file upload or copy-paste, whose ``link``
+    is a ``local://`` or ``manual://`` pseudo-URL that cannot be opened as a
+    real hyperlink.
+    """
+    store = get_job_store()
+    job = store.find_by_job_id(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job '{job_id}' not found")
+    if not job.raw_content_path:
+        raise HTTPException(status_code=404, detail="No source file stored for this job")
+    raw_path = Path(job.raw_content_path)
+    if not raw_path.exists():
+        raise HTTPException(status_code=404, detail="Source file not found on disk")
+    media_type = _MIME_MAP.get(job.source_type, "application/octet-stream")
+    return FileResponse(raw_path, media_type=media_type)

@@ -95,8 +95,11 @@ export default function App() {
   };
 
   // Generate tailored resume
-  const handleGenerateResume = async (id: string): Promise<void> => {
-    const res = await fetch(`/api/jobs/${id}/generate-resume`, { method: "POST" });
+  const handleGenerateResume = async (id: string, force = false): Promise<void> => {
+    const url = force
+      ? `/api/jobs/${id}/generate-resume?force=true`
+      : `/api/jobs/${id}/generate-resume`;
+    const res = await fetch(url, { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { task_id } = await res.json();
     await pollTask(task_id);
@@ -104,8 +107,11 @@ export default function App() {
   };
 
   // Generate tailored cover letter
-  const handleGenerateCoverLetter = async (id: string): Promise<void> => {
-    const res = await fetch(`/api/jobs/${id}/generate-cover-letter`, { method: "POST" });
+  const handleGenerateCoverLetter = async (id: string, force = false): Promise<void> => {
+    const url = force
+      ? `/api/jobs/${id}/generate-cover-letter?force=true`
+      : `/api/jobs/${id}/generate-cover-letter`;
+    const res = await fetch(url, { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const { task_id } = await res.json();
     await pollTask(task_id);
@@ -119,6 +125,18 @@ export default function App() {
     setJobs((prev) => prev.filter((j) => j.id !== id));
   };
 
+  // Toggle applied status
+  const handleToggleApplied = async (id: string, applied: boolean): Promise<void> => {
+    const res = await fetch(`/api/jobs/${id}/applied`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ applied }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const updated = await res.json();
+    setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, applied: updated.applied } : j)));
+  };
+
   // Generate base (un-tailored) resume
   const handleGenerateBaseResume = async () => {
     setGeneratingBase(true);
@@ -126,11 +144,12 @@ export default function App() {
       const res = await fetch("/api/resume/base", { method: "POST" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { task_id } = await res.json();
-      await pollTask(task_id);
+      const taskResult = await pollTask(task_id);
+      const fileUrl = (taskResult.result?.file_url as string) ?? "/files/resume_base.pdf";
       toast.success(
         <span>
           Base resume ready!{" "}
-          <a className="underline" href="/files/resume_base.pdf" target="_blank" rel="noopener noreferrer">
+          <a className="underline" href={fileUrl} target="_blank" rel="noopener noreferrer">
             Download
           </a>
         </span>
@@ -219,6 +238,7 @@ export default function App() {
             onGenerateResume={handleGenerateResume}
             onGenerateCoverLetter={handleGenerateCoverLetter}
             onDelete={handleDeleteJob}
+            onToggleApplied={handleToggleApplied}
           />
         </div>
       </div>

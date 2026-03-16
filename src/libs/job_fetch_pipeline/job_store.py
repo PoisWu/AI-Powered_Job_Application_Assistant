@@ -6,9 +6,10 @@ import shutil
 from pathlib import Path
 
 from loguru import logger
-from sqlalchemy import Column, DateTime, Integer, String, Text, create_engine
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text, create_engine, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
+from config import settings
 from src.job import Job
 
 Base = declarative_base()
@@ -53,6 +54,13 @@ class JobRecord(Base):
     source_type = Column(String(32), default="")
     parsed_at = Column(DateTime, nullable=True)
 
+    # Application tracking
+    applied = Column(Boolean, default=False, server_default="0")
+
+    # Document generation snapshots (company|role at generation time)
+    resume_snapshot = Column(Text, default="", server_default="")
+    cover_letter_snapshot = Column(Text, default="", server_default="")
+
     # ------------------------------------------------------------------
 
     def to_job(self) -> Job:
@@ -76,6 +84,9 @@ class JobRecord(Base):
             raw_content_path=self.raw_content_path or "",
             source_type=self.source_type or "",
             parsed_at=self.parsed_at,
+            applied=bool(self.applied),
+            resume_snapshot=self.resume_snapshot or "",
+            cover_letter_snapshot=self.cover_letter_snapshot or "",
         )
 
     @classmethod
@@ -100,6 +111,9 @@ class JobRecord(Base):
             raw_content_path=job.raw_content_path,
             source_type=job.source_type,
             parsed_at=job.parsed_at,
+            applied=job.applied,
+            resume_snapshot=job.resume_snapshot,
+            cover_letter_snapshot=job.cover_letter_snapshot,
         )
 
 
@@ -124,6 +138,22 @@ class JobStore:
         self._engine = create_engine(db_url, echo=False)
         Base.metadata.create_all(self._engine)
         self._SessionFactory = sessionmaker(bind=self._engine)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Idempotently add new columns that may not exist in older databases."""
+        new_columns = [
+            "ALTER TABLE jobs ADD COLUMN applied BOOLEAN DEFAULT 0",
+            "ALTER TABLE jobs ADD COLUMN resume_snapshot TEXT DEFAULT ''",
+            "ALTER TABLE jobs ADD COLUMN cover_letter_snapshot TEXT DEFAULT ''",
+        ]
+        with self._engine.connect() as conn:
+            for ddl in new_columns:
+                try:
+                    conn.execute(text(ddl))
+                    conn.commit()
+                except Exception:
+                    pass  # Column already exists
 
     # ------------------------------------------------------------------
     # Public helpers
@@ -186,6 +216,60 @@ class JobStore:
                 session.delete(record)
                 session.commit()
                 logger.debug(f"Deleted job record: {url}")
+
+    # ------------------------------------------------------------------
+    # Frontend serialisation helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _job_id(link: str) -> str:
+        """Return the frontend ``id`` for a job: MD5 prefix of its link."""
+        return hashlib.md5(link.encode()).hexdigest()[: settings.HASH_PREFIX_LENGTH]
+
+    def to_dict(self, job: "Job") -> dict:  # type: ignore[name-defined]
+        """Serialise *job* to a JSON-compatible dict matching the TS ``Job`` interface."""
+        return {
+            "id": self._job_id(job.link),
+            "role": job.role,
+            "company": job.company,
+            "location": job.location,
+            "link": job.link,
+            "apply_method": job.apply_method,
+            "description": job.description,
+            "summarize_job_description": job.summarize_job_description,
+            "recruiter_link": job.recruiter_link,
+            "resume_path": job.resume_path,
+            "cover_letter_path": job.cover_letter_path,
+            # Source metadata (needed for raw-content link logic)
+            "raw_content_path": job.raw_content_path,
+            "source_type": job.source_type,
+            # Application tracking
+            "applied": job.applied,
+            # Document generation snapshots for stale detection
+            "resume_snapshot": job.resume_snapshot,
+            "cover_letter_snapshot": job.cover_letter_snapshot,
+        }
+
+    def find_by_job_id(self, job_id: str) -> "Job | None":  # type: ignore[name-defined]
+        """Find a job whose MD5-hash-prefix equals *job_id*.
+
+        Returns ``None`` if no match is found.
+        """
+        with self._session() as session:
+            for record in session.query(JobRecord).all():
+                if self._job_id(record.link) == job_id:
+                    return record.to_job()
+        return None
+
+    def set_applied(self, job_id: str, applied: bool) -> None:
+        """Toggle the *applied* flag for the job identified by *job_id*."""
+        with self._session() as session:
+            for record in session.query(JobRecord).all():
+                if self._job_id(record.link) == job_id:
+                    record.applied = applied
+                    session.commit()
+                    logger.debug(f"Set applied={applied} for job: {record.link}")
+                    return
 
     # ------------------------------------------------------------------
     # Internals

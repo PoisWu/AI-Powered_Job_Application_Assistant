@@ -169,3 +169,4 @@ mono_crash.*
 job_applications/
 
 mykey.key
+node_modules/

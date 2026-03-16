@@ -31,8 +31,22 @@ def log_llm_call(
     if isinstance(prompts, StringPromptValue):
         prompts = prompts.text
     elif isinstance(prompts, list):
-        # Plain list (Responses API) or list of LangChain messages — keep as-is
-        pass
+        # Normalise each list item: LangChain message objects → {"type": ..., "content": ...}
+        serialisable = []
+        for item in prompts:
+            if hasattr(item, "content") and hasattr(item, "type"):
+                # LangChain BaseMessage subclass (HumanMessage, SystemMessage, etc.)
+                content = item.content
+                # content may itself be a list of dicts (multimodal) — keep as-is,
+                # but strip any non-serialisable objects within it.
+                if isinstance(content, list):
+                    content = [c if isinstance(c, (str | dict)) else str(c) for c in content]
+                serialisable.append({"type": item.type, "content": content})
+            elif isinstance(item, (str | dict)):
+                serialisable.append(item)
+            else:
+                serialisable.append(str(item))
+        prompts = serialisable
     else:
         # LangChain ChatPromptValue or similar container
         prompts = {f"prompt_{i + 1}": prompt.content for i, prompt in enumerate(prompts.messages)}
